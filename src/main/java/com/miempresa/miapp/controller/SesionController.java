@@ -1,5 +1,6 @@
 package com.miempresa.miapp.controller;
 
+import com.miempresa.miapp.config.DBConnection;
 import com.miempresa.miapp.dao.EntregaDAO;
 import com.miempresa.miapp.model.SesionDTO;
 import com.miempresa.miapp.model.SesionDTO.ArchivoDTO;
@@ -57,27 +58,58 @@ public class SesionController extends HttpServlet {
     private List<SesionDTO> obtenerSesiones(UUID estudianteId) {
         List<SesionDTO> sesiones = new ArrayList<>();
 
-        for (int i = 1; i <= 16; i++) {
+        // Actualizado del 17 al 32 según tu malla actual
+        for (int i = 17; i <= 32; i++) {
             String codigo = String.format("S%02d", i);
-            String titulo = "Sesión " + String.format("%02d", i) + ": Módulo de Desarrollo " + i;
+            String titulo = "Sesión " + i + ": Módulo de Desarrollo Avanzado";
             String tag = codigo + " // DECRYPTED";
             String descripcion = "Contenido detallado y entregables prácticos correspondientes a la sesión " + i + ".";
 
-            double x = (i % 4 - 1.5) * 2.5;
-            double y = (i / 4.0 - 2.0) * 1.8;
-            double z = (i % 2 == 0) ? 0.5 : -0.5;
+            // Cálculo de posición 3D adaptado para este rango
+            int indexRelativo = i - 17;
+            double x = (indexRelativo % 4 - 1.5) * 2.5;
+            double y = (indexRelativo / 4.0 - 2.0) * 1.8;
+            double z = (indexRelativo % 2 == 0) ? 0.5 : -0.5;
 
             List<EntregableDTO> entregables = new ArrayList<>();
             List<ArchivoDTO> archivos = new ArrayList<>();
             
-            archivos.add(new ArchivoDTO("informe_s" + i + ".pdf", "/uploads/s" + i + "/informe.pdf", "pdf"));
-            archivos.add(new ArchivoDTO("codigo_s" + i + ".zip", "/uploads/s" + i + "/codigo.zip", "zip"));
+            // Consulta dinámica a la tabla material_sesion en Supabase para cada sesión (sesion_id = i)
+            // Consulta dinámica a la tabla material_sesion en Supabase
+            try (java.sql.Connection Conexion= DBConnection.getConnection()) {
+                
+                if (Conexion == null) {
+                    System.out.println("❌ ERROR: DatabaseConnection.getConnection() devolvió NULL para la sesión " + i);
+                } else {
+                    System.out.println("✅ Conexión exitosa a la BD para la sesión " + i);
+                }
 
-            entregables.add(new EntregableDTO("E" + i + "-1", "Entregable Práctico S" + i, archivos));
+                String sql = "SELECT titulo, tipo, archivo_url FROM materiales_sesion WHERE sesion_id = ?";
+                try (java.sql.PreparedStatement pstmt = Conexion.prepareStatement(sql)) {
+                    pstmt.setInt(1, i); 
+                    try (java.sql.ResultSet rs = pstmt.executeQuery()) {
+                        int contadorArchivos = 0;
+                        while (rs.next()) {
+                            contadorArchivos++;
+                            String nombreArchivo = rs.getString("titulo");
+                            String tipoArchivo = rs.getString("tipo");
+                            String urlArchivo = rs.getString("archivo_url");
+
+                            System.out.println("📂 Archivo encontrado en Supabase: " + nombreArchivo);
+                            archivos.add(new ArchivoDTO(nombreArchivo, urlArchivo, tipoArchivo));
+                        }
+                        System.out.println("Total archivos cargados de Supabase para sesión " + i + ": " + contadorArchivos);
+                    }
+                }
+            } catch (Exception e) {
+                System.out.println("🔥 EXCEPCIÓN CRÍTICA al consultar materiales de la sesión " + i + ":");
+                e.printStackTrace(); // Esto imprimirá el error exacto en tu consola de Java
+            }
+
+            entregables.add(new EntregableDTO("E" + i + "-1", "Recursos de la Sesión S" + i, archivos));
 
             SesionDTO sesion = new SesionDTO(i, codigo, titulo, tag, descripcion, new Posicion3D(x, y, z), entregables);
 
-            // Cargar estado de PostgreSQL si existe un estudiante en sesión
             if (estudianteId != null) {
                 entregaDAO.cargarEstadoEntregaEstudiante(sesion, estudianteId);
             }

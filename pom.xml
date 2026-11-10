@@ -62,6 +62,15 @@
                         <scan>2</scan> <!-- Escanea cambios cada 2 segundos y recarga automáticamente -->
                     </configuration>
                 </plugin>
+                <plugin>
+                    <groupId>com.ly.smart-doc</groupId>
+                    <artifactId>smart-doc-maven-plugin</artifactId>
+                    <version>3.1.2</version>
+                    <configuration>
+                        <configFile>./src/main/resources/smart-doc.json</configFile>
+                        <projectName>Portafolio Web API</projectName>
+                    </configuration>
+                </plugin>
             </plugins>
     </build>
 </project>

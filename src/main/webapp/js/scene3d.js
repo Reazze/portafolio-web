@@ -129,13 +129,13 @@ function createFolderTitleTexture(tag, nombre) {
 
 function createNodeBadgeTexture(text) {
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 64;
+  canvas.width = 254;
+  canvas.height = 128;
   const ctx = canvas.getContext("2d");
 
   ctx.fillStyle = "rgba(4, 12, 24, 0.85)";
   ctx.strokeStyle = "#00f3ff";
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 4;
 
   ctx.beginPath();
   if (ctx.roundRect)
@@ -145,7 +145,7 @@ function createNodeBadgeTexture(text) {
   ctx.stroke();
 
   ctx.fillStyle = "#00f3ff";
-  ctx.font = "bold 20px monospace";
+  ctx.font = "bold 36px monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -316,16 +316,16 @@ export function buildGlobalCards() {
 
     // 3. ETIQUETA / SPRITE CON NOMBRE DE PROGRAMA REAL (Escalado Proporcional)
     const titleTexture = createFolderTitleTexture(unitTag, unitName);
-  const spriteMat = new THREE.SpriteMaterial({
-    map: titleTexture,
-    transparent: true,
-    opacity: 0.95,
-    depthTest: false,
-  });
-  const badgeSprite = new THREE.Sprite(spriteMat);
-  badgeSprite.scale.set(7.5, 3.6, 1); // <--- Escala amplia para que cubra perfectamente y la letra luzca grande
-  badgeSprite.position.set(0, -1.7, 0.8); // Posición centrada debajo de la carpeta
-  folderGroup.add(badgeSprite);
+    const spriteMat = new THREE.SpriteMaterial({
+      map: titleTexture,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+    });
+    const badgeSprite = new THREE.Sprite(spriteMat);
+    badgeSprite.scale.set(7.5, 3.6, 1); // <--- Escala amplia para que cubra perfectamente y la letra luzca grande
+    badgeSprite.position.set(0, -1.7, 0.8); // Posición centrada debajo de la carpeta
+    folderGroup.add(badgeSprite);
 
     folderGroup.userData = { unitId: unit.id, frontCover: frontCover };
     frontCover.userData = { unitId: unit.id, parentFolder: folderGroup };
@@ -359,7 +359,7 @@ export function build16NodesGraphForUnit(unitId) {
     });
 
     const mesh = new THREE.Mesh(shapeGeom, material);
-    mesh.scale.set(0.45, 0.45, 0.45);
+    mesh.scale.set(0.6, 0.6, 0.6);
 
     const pos = GEOMETRIC_POSITIONS[i] || { x: 0, y: 0, z: 0 };
     mesh.position.set(pos.x, pos.y, pos.z);
@@ -383,8 +383,8 @@ export function build16NodesGraphForUnit(unitId) {
     });
 
     const badgeSprite = new THREE.Sprite(spriteMaterial);
-    badgeSprite.scale.set(1.6, 0.8, 1);
-    badgeSprite.position.set(0, 0.65, 0);
+    badgeSprite.scale.set(2.2, 1.1, 1);
+    badgeSprite.position.set(0, 0.75, 0);
 
     mesh.userData.badge = badgeSprite;
     mesh.add(badgeSprite);
@@ -472,16 +472,25 @@ export function openUnitDetailView(unitId) {
   SYSTEM_STATE.currentUnitId = unitId;
   // --- OCULTAR TÍTULO GLOBAL Y MOSTRAR TÍTULO CENTRAL DE LA UNIDAD ---
   const globalTitle = document.getElementById("header-global-title");
-  const unitTitleContainer = document.getElementById("header-unit-title-container");
+  const unitTitleContainer = document.getElementById(
+    "header-unit-title-container",
+  );
   const unitTitleText = document.getElementById("header-unit-title-text");
 
   if (globalTitle) globalTitle.style.opacity = "0";
   if (unitTitleContainer) unitTitleContainer.style.opacity = "1";
 
-  const currentUnit = UNITS_CONFIG.find((u) => u.id === unitId || u.id == unitId) || UNITS_CONFIG[unitId - 1];
+  const currentUnit =
+    UNITS_CONFIG.find((u) => u.id === unitId || u.id == unitId) ||
+    UNITS_CONFIG[unitId - 1];
   if (currentUnit && unitTitleText) {
     const tag = currentUnit.tag || currentUnit.code || `UD-0${unitId}`;
-    const nombre = (currentUnit.nombre || currentUnit.title || currentUnit.name || "").toUpperCase();
+    const nombre = (
+      currentUnit.nombre ||
+      currentUnit.title ||
+      currentUnit.name ||
+      ""
+    ).toUpperCase();
     unitTitleText.textContent = `${tag}: ${nombre}`;
   }
 
@@ -647,7 +656,9 @@ export function returnToGlobalView() {
 
   // --- RESTAURAR TÍTULO GLOBAL Y OCULTAR TÍTULO CENTRAL ---
   const globalTitle = document.getElementById("header-global-title");
-  const unitTitleContainer = document.getElementById("header-unit-title-container");
+  const unitTitleContainer = document.getElementById(
+    "header-unit-title-container",
+  );
 
   if (globalTitle) globalTitle.style.opacity = "1";
   if (unitTitleContainer) unitTitleContainer.style.opacity = "0";
@@ -819,9 +830,9 @@ function focusOnGraphNode(node) {
   SYSTEM_STATE.currentSession = node.userData.sessionId;
 
   gsap.to(node.scale, {
-    x: 2.2,
-    y: 2.2,
-    z: 2.2,
+    x: 1.35,
+    y: 1.35,
+    z: 1.35,
     duration: 0.8,
     ease: "back.out(1.7)",
   });
@@ -937,12 +948,14 @@ function setupHeaderHUD() {
     `;
     document.body.appendChild(header);
 
-    document.getElementById("logout-session-btn").addEventListener("click", () => {
-      if (confirm("¿Estás seguro de cerrar la sesión actual?")) {
-        localStorage.clear();
-        sessionStorage.clear();
-        window.location.reload();
-      }
-    });
+    document
+      .getElementById("logout-session-btn")
+      .addEventListener("click", () => {
+        if (confirm("¿Estás seguro de cerrar la sesión actual?")) {
+          localStorage.clear();
+          sessionStorage.clear();
+          window.location.reload();
+        }
+      });
   }
 }

@@ -180,13 +180,22 @@ function renderAndShowPanelContent(panel, data) {
 
   if (delivContainer) {
     // Evaluar estado real proveniente de PostgreSQL
-    const estadoReal = (data.estadoEntrega || data.status || data.estado || "pendiente").toLowerCase();
-    const isSubmitted = estadoReal === "entregado" || estadoReal === "completado";
-    
+    const estadoReal = (
+      data.estadoEntrega ||
+      data.status ||
+      data.estado ||
+      "pendiente"
+    ).toLowerCase();
+    const isSubmitted =
+      estadoReal === "entregado" || estadoReal === "completado";
+
     const statusColor = isSubmitted ? "#00ffaa" : "#ffaa00";
     const statusText = isSubmitted ? "ENTREGADO" : "PENDIENTE DE ENTREGA";
 
-    const notaTexto = (data.nota !== undefined && data.nota !== null) ? `${data.nota} / 20` : "SIN CALIFICAR";
+    const notaTexto =
+      data.nota !== undefined && data.nota !== null
+        ? `${data.nota} / 20`
+        : "SIN CALIFICAR";
     const miArchivo = data.miArchivoUrl ? data.miArchivoUrl : null;
 
     let htmlContent = `
@@ -201,14 +210,18 @@ function renderAndShowPanelContent(panel, data) {
           <span style="font-weight: bold; font-size: 11px; color: ${statusColor}; text-transform: uppercase;">[ ${statusText} ]</span>
         </div>
 
-        ${miArchivo ? `
+        ${
+          miArchivo
+            ? `
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
             <span style="font-size: 11px; color: #8a99ad;">MI ARCHIVO:</span>
             <a href="${miArchivo}" target="_blank" style="font-size: 11px; color: #00ffaa; text-decoration: underline; text-overflow: ellipsis; overflow: hidden; max-width: 180px; white-space: nowrap;">
               🔗 Ver Adjunto / Enlace
             </a>
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <span style="font-size: 11px; color: #8a99ad;">CALIFICACIÓN:</span>
@@ -232,33 +245,106 @@ function renderAndShowPanelContent(panel, data) {
       </div>
     `;
 
+    // 1. Primero inyectamos el HTML principal del panel (incluyendo el contenedor ul-deliverables vacío)
+    // 1. Inyectamos el HTML principal del panel
     delivContainer.innerHTML = htmlContent;
 
-    // Listar recursos existentes
+    // 2. Buscamos el contenedor de materiales de la sesión
     const ul = document.getElementById("ul-deliverables");
-    const deliverablesList = data.deliverables || data.entregables || [];
+    if (ul) {
+      ul.innerHTML = ""; // Limpiamos elementos previos
 
-    deliverablesList.forEach((item, index) => {
-      const li = document.createElement("li");
-      li.style.marginBottom = "4px";
-      li.style.fontSize = "12px";
-      li.style.opacity = "0";
-      li.style.transform = "translateX(-10px)";
-      li.style.transition = "all 0.3s ease";
-      
-      const itemNombre = typeof item === "string" ? item : (item.titulo || item.nombre || "Recurso");
-      li.innerHTML = `<span style="color:#00ffaa;">></span> ${itemNombre}`;
-      ul.appendChild(li);
+      // Recorremos los entregables/bloques que contienen los materiales de Supabase
+      const entregablesList = data.entregables || [];
 
-      setTimeout(
-        () => {
-          li.style.opacity = "1";
-          li.style.transform = "translateX(0)";
-        },
-        200 + index * 100,
+      if (entregablesList.length === 0) {
+        ul.innerHTML = `<li style="color: #888; font-size: 12px; font-family: monospace; padding: 6px;">No hay materiales registrados para esta sesión.</li>`;
+      } else {
+        entregablesList.forEach((entregable) => {
+          // Extraemos los archivos que vienen de la tabla materiales_sesion
+          const materiales = entregable.archivos || [];
+
+          if (materiales.length === 0) {
+            const liVacio = document.createElement("li");
+            liVacio.style.cssText =
+              "color: #888; font-size: 12px; font-family: monospace; padding: 6px;";
+            liVacio.textContent = "Sin materiales adjuntos.";
+            ul.appendChild(liVacio);
+            return;
+          }
+
+          materiales.forEach((material, index) => {
+            const li = document.createElement("li");
+            li.style.marginBottom = "8px";
+            li.style.fontSize = "12px";
+
+            // Mapeo exacto de los atributos de materiales_sesion: titulo (nombre), archivo_url (url), tipo
+            const tituloMaterial =
+              material.nombre || material.titulo || "Material de Sesión";
+            const urlMaterial = material.url || material.archivo_url || "#";
+            const tipoMaterial = (material.tipo || "FILE").toUpperCase();
+
+            li.innerHTML = `
+              <div class="resource-action-box" style="
+                color: #00ffaa; 
+                cursor: pointer;
+                display: flex; 
+                align-items: center; 
+                justify-content: space-between;
+                background: rgba(0, 255, 170, 0.08); 
+                padding: 8px 12px; 
+                border: 1px solid rgba(0, 255, 170, 0.4); 
+                border-radius: 4px; 
+                font-family: monospace;
+              ">
+                <span style="display: flex; align-items: center; gap: 8px;">
+                  <span>⤓</span> <strong>${tituloMaterial}</strong>
+                </span>
+                <span style="font-size: 10px; background: rgba(0, 243, 255, 0.2); color: #00f3ff; border: 1px solid #00f3ff; padding: 2px 6px; border-radius: 3px;">
+                  [ ${tipoMaterial} ]
+                </span>
+              </div>
+            `;
+
+            // Evento para abrir el enlace directo del material en Supabase / OneDrive
+            li.querySelector(".resource-action-box").onclick = () => {
+              if (urlMaterial && urlMaterial !== "#") {
+                window.open(urlMaterial, "_blank");
+              } else {
+                alert("Este material no cuenta con una URL válida asignada.");
+              }
+            };
+
+            ul.appendChild(li);
+          });
+        });
+      }
+    }
+
+    function abrirVentanaRecurso(nombreRecurso, sessionData) {
+      // Puedes definir una URL real del archivo o simular una ventana modal de visualización
+      const archivoUrl = sessionData.fileUrl || `#`; // Ruta de tu backend o servidor Java para descargar el archivo
+
+      // Opción A: Si deseas abrir una sub-ventana o modal flotante de previsualización
+      const modalConfirmar = confirm(
+        `¿Deseas descargar o visualizar el recurso:\n"${nombreRecurso}"?`,
       );
-    });
 
+      if (modalConfirmar) {
+        // Si tienes una ruta de descarga real en tu Servlet de Java, la abres:
+        // window.open(`/tu-contexto-java/api/recursos/descargar?archivo=${encodeURIComponent(nombreRecurso)}`, '_blank');
+
+        // Simulación de acción de descarga directa
+        const dummyLink = document.createElement("a");
+        dummyLink.href = archivoUrl !== "#" ? archivoUrl : "#";
+        dummyLink.setAttribute("download", nombreRecurso);
+        document.body.appendChild(dummyLink);
+
+        if (archivoUrl === "#") {
+          alert(`Generando enlace seguro de descarga para: ${nombreRecurso}`);
+        }
+      }
+    }
     // Evento para SUBIR PRÁCTICA
     const btnUpload = document.getElementById("btn-upload-assignment");
     if (btnUpload) {
@@ -298,7 +384,10 @@ function renderAndShowPanelContent(panel, data) {
               data.miArchivoUrl = null;
               openDecodedPanel(data.id || SYSTEM_STATE.currentSession);
             } else {
-              alert("Error al cancelar la entrega: " + (res ? res.message : "Desconocido"));
+              alert(
+                "Error al cancelar la entrega: " +
+                  (res ? res.message : "Desconocido"),
+              );
               btnCancel.disabled = false;
               btnCancel.textContent = "> CANCELAR ENTREGA";
             }
@@ -435,7 +524,7 @@ export function initUploadModalEvents() {
         if (result && result.status === "success") {
           alert("Entregable registrado correctamente en PostgreSQL.");
           closeUploadModal();
-          
+
           // Refrescar vistas o reabrir el panel dinámicamente
           if (typeof window.cargarSesionesDesdeAPI === "function") {
             await window.cargarSesionesDesdeAPI();
