@@ -23,6 +23,8 @@ const clickableSessionMeshes = [];
 const nodesData = [];
 let linesMesh = null;
 let activeSelectedNode = null;
+let sceneInitialized = false;
+let globalCardsDirty = false;
 
 function createGeometryByShape(shapeType) {
   const shape = (shapeType || "").toLowerCase();
@@ -174,7 +176,7 @@ export function init3D() {
 
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 
   container.innerHTML = "";
   container.appendChild(renderer.domElement);
@@ -184,6 +186,7 @@ export function init3D() {
 
   scene.add(globalCardsGroup);
   scene.add(unitDetailGroup);
+  sceneInitialized = true;
 
   const ambientLight = new THREE.AmbientLight(0xffffff, 1.5);
   scene.add(ambientLight);
@@ -200,7 +203,7 @@ export function init3D() {
 }
 
 export function buildGlobalCards() {
-  globalCardsGroup.clear();
+  disposeGroupResources(globalCardsGroup);
   clickableCardsMeshes.length = 0;
 
   const folderShape = createFolderShape(6.8, 4.8);
@@ -327,7 +330,11 @@ export function buildGlobalCards() {
     badgeSprite.position.set(0, -1.7, 0.8); // Posición centrada debajo de la carpeta
     folderGroup.add(badgeSprite);
 
-    folderGroup.userData = { unitId: unit.id, frontCover: frontCover };
+    folderGroup.userData = {
+      unitId: unit.id,
+      frontCover: frontCover,
+      shapeMesh: shapeMesh,
+    };
     frontCover.userData = { unitId: unit.id, parentFolder: folderGroup };
     backCover.userData = { unitId: unit.id, parentFolder: folderGroup };
     shapeMesh.userData = { unitId: unit.id, parentFolder: folderGroup };
@@ -337,8 +344,43 @@ export function buildGlobalCards() {
   });
 }
 
+function disposeGroupResources(group) {
+  const geometries = new Set();
+  const materials = new Set();
+  const textures = new Set();
+
+  group.traverse((object) => {
+    if (object.geometry) geometries.add(object.geometry);
+    if (object.material) {
+      const objectMaterials = Array.isArray(object.material)
+        ? object.material
+        : [object.material];
+      objectMaterials.forEach((material) => {
+        materials.add(material);
+        if (material.map) textures.add(material.map);
+      });
+    }
+  });
+
+  geometries.forEach((geometry) => geometry.dispose());
+  textures.forEach((texture) => texture.dispose());
+  materials.forEach((material) => material.dispose());
+  group.clear();
+}
+
+export function refreshGlobalCards() {
+  if (!sceneInitialized) return;
+  if (SYSTEM_STATE.viewMode !== "GLOBAL") {
+    globalCardsDirty = true;
+    return;
+  }
+
+  buildGlobalCards();
+  globalCardsDirty = false;
+}
+
 export function build16NodesGraphForUnit(unitId) {
-  unitDetailGroup.clear();
+  disposeGroupResources(unitDetailGroup);
   clickableSessionMeshes.length = 0;
   nodesData.length = 0;
 
@@ -672,7 +714,15 @@ export function returnToGlobalView() {
     ease: "power2.in",
     onComplete: () => {
       unitDetailGroup.visible = false;
-      unitDetailGroup.clear();
+      disposeGroupResources(unitDetailGroup);
+      if (globalCardsDirty) {
+        window.setTimeout(() => {
+          if (SYSTEM_STATE.viewMode === "GLOBAL" && globalCardsDirty) {
+            buildGlobalCards();
+            globalCardsDirty = false;
+          }
+        }, 1100);
+      }
     },
   });
 
@@ -882,10 +932,11 @@ function setupBackButtonHUD() {
 
 function animate() {
   requestAnimationFrame(animate);
+  if (document.hidden) return;
 
   if (SYSTEM_STATE.viewMode === "GLOBAL") {
     globalCardsGroup.children.forEach((folderGroup) => {
-      const shapeMesh = folderGroup.children[5];
+      const shapeMesh = folderGroup.userData.shapeMesh;
       if (shapeMesh) {
         shapeMesh.rotation.y += 0.015;
         shapeMesh.rotation.x += 0.008;

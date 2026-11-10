@@ -129,39 +129,6 @@
     <!-- LIBRERÍAS EXTERNAS -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
-
-    <!-- SCRIPT DE TRANSICIÓN QUE DISPARA LA CARGA DE ARCHIVOS / PORTAFOLIOS EN APP.JS -->
-    <script>
-        document.addEventListener("DOMContentLoaded", () => {
-            const accessCard = document.getElementById("access-card");
-            const accessScreen = document.getElementById("access-screen");
-
-            if (accessCard && accessScreen) {
-                accessCard.addEventListener("click", () => {
-                    if (typeof gsap !== 'undefined') {
-                        gsap.to(accessScreen, {
-                            opacity: 0,
-                            duration: 0.8,
-                            onComplete: () => {
-                                accessScreen.style.display = "none";
-                                // Disparamos un evento personalizado o de resize para que Three.js / app.js renderice los portafolios
-                                window.dispatchEvent(new Event('resize'));
-                            }
-                        });
-                    } else {
-                        accessScreen.style.display = "none";
-                        window.dispatchEvent(new Event('resize'));
-                    }
-                });
-            }
-        });
-    </script>
 
     <!-- CARGA DEL MÓDULO JS PRINCIPAL -->
     <script type="module" src="${pageContext.request.contextPath}/js/app.js"></script>

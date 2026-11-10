@@ -397,16 +397,15 @@ public class LogoutServlet extends HttpServlet {
 
 ---
 
-### 📄 `src\main\java\com\miempresa\miapp\controller\SesionController.java`
+### 📄 `src\main\java\com\miempresa\miapp\controller\SesionServlet.java`
 
 ```java
 package com.miempresa.miapp.controller;
 
+import com.miempresa.miapp.config.DBConnection;
 import com.miempresa.miapp.dao.EntregaDAO;
+import com.miempresa.miapp.dao.SesionDAO;
 import com.miempresa.miapp.model.SesionDTO;
-import com.miempresa.miapp.model.SesionDTO.ArchivoDTO;
-import com.miempresa.miapp.model.SesionDTO.EntregableDTO;
-import com.miempresa.miapp.model.SesionDTO.Posicion3D;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -417,14 +416,15 @@ import jakarta.servlet.http.HttpSession;
 
 import java.io.IOException;
 import java.io.PrintWriter;
-import java.util.ArrayList;
+import java.sql.Connection;
 import java.util.List;
 import java.util.UUID;
 
 @WebServlet("/api/sesiones")
-public class SesionController extends HttpServlet {
+public class SesionServlet extends HttpServlet {
 
-    private EntregaDAO entregaDAO = new EntregaDAO();
+    private final SesionDAO sesionDAO = new SesionDAO();
+    private final EntregaDAO entregaDAO = new EntregaDAO();
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) 
@@ -433,110 +433,98 @@ public class SesionController extends HttpServlet {
         response.setContentType("application/json;charset=UTF-8");
         response.setHeader("Access-Control-Allow-Origin", "*");
         
-        // Obtener estudianteId desde sesión HTTPSession o parámetro URL
-        HttpSession session = request.getSession(false);
-        UUID estudianteId = null;
+        UUID estudianteId = resolverEstudianteId(request);
 
-        if (session != null && session.getAttribute("usuarioId") != null) {
-            estudianteId = UUID.fromString(session.getAttribute("usuarioId").toString());
-        } else if (request.getParameter("estudianteId") != null) {
-            try {
-                estudianteId = UUID.fromString(request.getParameter("estudianteId"));
-            } catch (IllegalArgumentException e) {
-                System.out.println("UUID no válido proporcionado en los parámetros.");
+        List<SesionDTO> listaSesiones;
+        
+        try (Connection conexion = DBConnection.getConnection()) {
+            if (conexion == null) {
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                response.getWriter().write("{\"error\": \"Database connection failed\"}");
+                return;
             }
+
+            // Delegamos la obtención masiva al DAO
+            listaSesiones = sesionDAO.obtenerSesionesConMaterialesMasivo(conexion);
+
+            // Inyectamos estado de entrega si el estudiante está autenticado
+            if (estudianteId != null) {
+                for (SesionDTO sesion : listaSesiones) {
+                    entregaDAO.cargarEstadoEntregaEstudiante(sesion, estudianteId);
+                }
+            }
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            return;
         }
 
-        List<SesionDTO> listaSesiones = obtenerSesiones(estudianteId);
-        
         String jsonOutput = convertirAJson(listaSesiones);
         
-        PrintWriter out = response.getWriter();
-        out.print(jsonOutput);
-        out.flush();
+        try (PrintWriter out = response.getWriter()) {
+            out.print(jsonOutput);
+            out.flush();
+        }
     }
 
-    private List<SesionDTO> obtenerSesiones(UUID estudianteId) {
-        List<SesionDTO> sesiones = new ArrayList<>();
-
-        for (int i = 1; i <= 16; i++) {
-            String codigo = String.format("S%02d", i);
-            String titulo = "Sesión " + String.format("%02d", i) + ": Módulo de Desarrollo " + i;
-            String tag = codigo + " // DECRYPTED";
-            String descripcion = "Contenido detallado y entregables prácticos correspondientes a la sesión " + i + ".";
-
-            double x = (i % 4 - 1.5) * 2.5;
-            double y = (i / 4.0 - 2.0) * 1.8;
-            double z = (i % 2 == 0) ? 0.5 : -0.5;
-
-            List<EntregableDTO> entregables = new ArrayList<>();
-            List<ArchivoDTO> archivos = new ArrayList<>();
-            
-            archivos.add(new ArchivoDTO("informe_s" + i + ".pdf", "/uploads/s" + i + "/informe.pdf", "pdf"));
-            archivos.add(new ArchivoDTO("codigo_s" + i + ".zip", "/uploads/s" + i + "/codigo.zip", "zip"));
-
-            entregables.add(new EntregableDTO("E" + i + "-1", "Entregable Práctico S" + i, archivos));
-
-            SesionDTO sesion = new SesionDTO(i, codigo, titulo, tag, descripcion, new Posicion3D(x, y, z), entregables);
-
-            // Cargar estado de PostgreSQL si existe un estudiante en sesión
-            if (estudianteId != null) {
-                entregaDAO.cargarEstadoEntregaEstudiante(sesion, estudianteId);
-            }
-
-            sesiones.add(sesion);
+    private UUID resolverEstudianteId(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session != null && session.getAttribute("usuarioId") != null) {
+            try { return UUID.fromString(session.getAttribute("usuarioId").toString()); } 
+            catch (IllegalArgumentException ignored) {}
         }
-
-        return sesiones;
+        String param = request.getParameter("estudianteId");
+        if (param != null) {
+            try { return UUID.fromString(param); } 
+            catch (IllegalArgumentException ignored) {}
+        }
+        return null;
     }
 
     private String convertirAJson(List<SesionDTO> sesiones) {
+        // Mantiene tu serializador nativo seguro actual
         StringBuilder sb = new StringBuilder();
         sb.append("[");
         for (int i = 0; i < sesiones.size(); i++) {
             SesionDTO s = sesiones.get(i);
-            sb.append("{");
-            sb.append("\"id\":").append(s.getId()).append(",");
-            sb.append("\"codigo\":\"").append(escapeJson(s.getCodigo())).append("\",");
-            sb.append("\"titulo\":\"").append(escapeJson(s.getTitulo())).append("\",");
-            sb.append("\"tag\":\"").append(escapeJson(s.getTag())).append("\",");
-            sb.append("\"descripcion\":\"").append(escapeJson(s.getDescripcion())).append("\",");
-            
-            // Nuevos atributos de entrega desde PostgreSQL
-            sb.append("\"tareaId\":").append(s.getTareaId()).append(",");
-            sb.append("\"estadoEntrega\":\"").append(s.getEstadoEntrega() != null ? s.getEstadoEntrega() : "pendiente").append("\",");
-            sb.append("\"nota\":").append(s.getNota() != null ? s.getNota() : "null").append(",");
-            sb.append("\"miArchivoUrl\":").append(s.getMiArchivoUrl() != null ? "\"" + escapeJson(s.getMiArchivoUrl()) + "\"" : "null").append(",");
-
-            sb.append("\"posicion3D\":{")
+            sb.append("{")
+              .append("\"id\":").append(s.getId()).append(",")
+              .append("\"codigo\":\"").append(escapeJson(s.getCodigo())).append("\",")
+              .append("\"titulo\":\"").append(escapeJson(s.getTitulo())).append("\",")
+              .append("\"tag\":\"").append(escapeJson(s.getTag())).append("\",")
+              .append("\"descripcion\":\"").append(escapeJson(s.getDescripcion())).append("\",")
+              .append("\"tareaId\":").append(s.getTareaId()).append(",")
+              .append("\"estadoEntrega\":\"").append(s.getEstadoEntrega() != null ? s.getEstadoEntrega() : "pendiente").append("\",")
+              .append("\"nota\":").append(s.getNota() != null ? s.getNota() : "null").append(",")
+              .append("\"miArchivoUrl\":").append(s.getMiArchivoUrl() != null ? "\"" + escapeJson(s.getMiArchivoUrl()) + "\"" : "null").append(",")
+              .append("\"posicion3D\":{")
               .append("\"x\":").append(s.getPosicion3D().getX()).append(",")
               .append("\"y\":").append(s.getPosicion3D().getY()).append(",")
               .append("\"z\":").append(s.getPosicion3D().getZ())
-              .append("},");
+              .append("},")
+              .append("\"entregables\":[");
             
-            sb.append("\"entregables\":[");
             for (int j = 0; j < s.getEntregables().size(); j++) {
-                EntregableDTO e = s.getEntregables().get(j);
-                sb.append("{");
-                sb.append("\"id\":\"").append(escapeJson(e.getId())).append("\",");
-                sb.append("\"titulo\":\"").append(escapeJson(e.getTitulo())).append("\",");
-                sb.append("\"archivos\":[");
+                SesionDTO.EntregableDTO e = s.getEntregables().get(j);
+                sb.append("{")
+                  .append("\"id\":\"").append(escapeJson(e.getId())).append("\",")
+                  .append("\"titulo\":\"").append(escapeJson(e.getTitulo())).append("\",")
+                  .append("\"archivos\":[");
+                
                 for (int k = 0; k < e.getArchivos().size(); k++) {
-                    ArchivoDTO a = e.getArchivos().get(k);
-                    sb.append("{");
-                    sb.append("\"nombre\":\"").append(escapeJson(a.getNombre())).append("\",");
-                    sb.append("\"url\":\"").append(escapeJson(a.getUrl())).append("\",");
-                    sb.append("\"tipo\":\"").append(escapeJson(a.getTipo())).append("\"");
-                    sb.append("}");
+                    SesionDTO.ArchivoDTO a = e.getArchivos().get(k);
+                    sb.append("{")
+                      .append("\"nombre\":\"").append(escapeJson(a.getNombre())).append("\",")
+                      .append("\"url\":\"").append(escapeJson(a.getUrl())).append("\",")
+                      .append("\"tipo\":\"").append(escapeJson(a.getTipo())).append("\"")
+                      .append("}");
                     if (k < e.getArchivos().size() - 1) sb.append(",");
                 }
-                sb.append("]");
-                sb.append("}");
+                sb.append("]}");
                 if (j < s.getEntregables().size() - 1) sb.append(",");
             }
-            sb.append("]");
-            
-            sb.append("}");
+            sb.append("]}");
             if (i < sesiones.size() - 1) sb.append(",");
         }
         sb.append("]");
@@ -918,6 +906,111 @@ public class EntregaDAO {
             e.printStackTrace();
             return false;
         }
+    }
+}
+```
+
+---
+
+### 📄 `src\main\java\com\miempresa\miapp\dao\SesionDAO.java`
+
+```java
+package com.miempresa.miapp.dao;
+
+import com.miempresa.miapp.model.SesionDTO;
+import com.miempresa.miapp.model.SesionDTO.ArchivoDTO;
+import com.miempresa.miapp.model.SesionDTO.EntregableDTO;
+import com.miempresa.miapp.model.SesionDTO.Posicion3D;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public class SesionDAO {
+
+    /**
+     * Obtiene de forma masiva y optimizada las 16 sesiones y sus materiales desde Supabase.
+     * Mapea los IDs de Supabase (17-32) al índice de la interfaz (1-16).
+     */
+    public List<SesionDTO> obtenerSesionesConMaterialesMasivo(Connection conexion) {
+        List<SesionDTO> sesiones = new ArrayList<>();
+        Map<Integer, List<ArchivoDTO>> mapaMateriales = new HashMap<>();
+
+        // 1. Carga masiva de materiales agrupados por sesion_id (IDs 17 a 32)
+        String sqlMateriales = "SELECT sesion_id, titulo, tipo, archivo_url FROM materiales_sesion WHERE sesion_id BETWEEN 17 AND 32";
+        
+        try (PreparedStatement pstmt = conexion.prepareStatement(sqlMateriales);
+             ResultSet rs = pstmt.executeQuery()) {
+            
+            while (rs.next()) {
+                int sesionId = rs.getInt("sesion_id");
+                String nombre = rs.getString("titulo");
+                String tipo = rs.getString("tipo");
+                String url = rs.getString("archivo_url");
+
+                mapaMateriales.computeIfAbsent(sesionId, k -> new ArrayList<>())
+                              .add(new ArchivoDTO(nombre, url, tipo));
+            }
+        } catch (SQLException e) {
+            System.err.println("🔥 Error en DAO al cargar materiales masivos:");
+            e.printStackTrace();
+        }
+
+        // 2. Títulos oficiales de las semanas
+        String[] titulosSemanas = {
+            "Semana 01: El proyecto web y su estructura",
+            "Semana 02: Actores y organización del proyecto web",
+            "Semana 03: Organización y conceptualización del proyecto",
+            "Semana 04: Gestión de requerimientos del proyecto",
+            "Semana 05: Diseño UI/UX y maquetación de bocetos",
+            "Semana 06: Prototipado interactivo de la interfaz web",
+            "Semana 07: Diseño e implementación de la Base de Datos",
+            "Semana 08: Integración de Base de Datos y servicios de datos",
+            "Semana 09: Desarrollo del Backend y API REST",
+            "Semana 10: Desarrollo del Frontend y consumo de servicios",
+            "Semana 11: Integración Frontend-Backend y pruebas de módulos",
+            "Semana 12: Seguridad en aplicaciones web",
+            "Semana 13: Control de calidad y pruebas de software",
+            "Semana 14: Despliegue y configuración de entornos",
+            "Semana 15: Documentación técnica y manuales del sistema",
+            "Semana 16: Presentación, evaluación final y sustentación"
+        };
+
+        // 3. Ensamblaje de las 16 sesiones (Frontend ID: 1-16 <-> Supabase ID: 17-32)
+        for (int i = 1; i <= 16; i++) {
+            int idSupabase = i + 16;
+            String codigo = String.format("S%02d", i);
+            String tituloSesion = titulosSemanas[i - 1];
+            String descripcion = "Contenido detallado y materiales correspondientes a la " + tituloSesion.toLowerCase() + ".";
+
+            int indexRelativo = i - 1;
+            double x = (indexRelativo % 4 - 1.5) * 2.5;
+            double y = (indexRelativo / 4.0 - 2.0) * 1.8;
+            double z = (indexRelativo % 2 == 0) ? 0.5 : -0.5;
+
+            List<ArchivoDTO> archivosSesion = mapaMateriales.getOrDefault(idSupabase, new ArrayList<>());
+            List<EntregableDTO> entregables = new ArrayList<>();
+            entregables.add(new EntregableDTO("E" + i + "-1", "Recursos de la " + tituloSesion, archivosSesion));
+
+            SesionDTO sesion = new SesionDTO(
+                i, // ID para el frontend (1 al 16)
+                codigo,
+                tituloSesion,
+                codigo + " // DECRYPTED",
+                descripcion,
+                new Posicion3D(x, y, z),
+                entregables
+            );
+
+            sesiones.add(sesion);
+        }
+
+        return sesiones;
     }
 }
 ```
@@ -1390,16 +1483,6 @@ public class UnitServiceImpl implements UnitService {
 
 ---
 
-### 📄 `src\main\resources\smart-doc.json`
-
-```json
-{
-  "outPath": "./src/main/resources/static/doc"
-}
-```
-
----
-
 ### 📄 `src\main\webapp\css\base.css`
 
 ```css
@@ -1569,7 +1652,7 @@ body {
   position: absolute;
   top: 50%; left: 50%;
   transform: translate(-50%, -50%);
-  width: 70px; height: 70px;
+  width: 100px; height: 100px;
   border-radius: 50%;
   background: radial-gradient(circle, #ffffff 0%, var(--neuron-blue) 60%, transparent 100%);
   border: 2px solid var(--neuron-blue);
@@ -1578,6 +1661,7 @@ body {
   color: #040914;
   box-shadow: 0 0 25px var(--neuron-blue), inset 0 0 10px #ffffff;
   transition: all 0.3s ease;
+  font-size: 1.1rem;
 }
 
 .neuron-group:hover .soma {
@@ -1596,7 +1680,7 @@ body {
 }
 
 .neuron-group.focused .soma {
-  transform: translate(-50%, -50%) scale(2.2) !important;
+  transform: translate(-50%, -50%) scale(2.1) !important;
   box-shadow: 0 0 50px var(--neuron-active), 0 0 80px rgba(0, 255, 170, 0.6), inset 0 0 20px #ffffff;
   border-color: #ffffff;
 }
@@ -3029,14 +3113,11 @@ body {
 ### 📄 `src\main\webapp\js\api.js`
 
 ```javascript
-import { UNITS_CONFIG, SYSTEM_STATE } from "./config.js";
+import { UNITS_CONFIG, SYSTEM_STATE, CURRICULUM_DATA } from "./config.js";
 
 /**
  * Normaliza la respuesta JSON del Servlet de Java / PostgreSQL
- * al formato de datos estricto que requiere scene3d.js.
- *
- * @param {Array|Object} rawData - Respuesta cruda enviada por el Servlet de Java.
- * @returns {Array} Arreglo de unidades estructurado para el Engine 3D.
+ * al formato de datos estricto que requiere scene3d.js y ui.js.
  */
 function normalizeUnitData(rawData) {
   const unitsArray = Array.isArray(rawData)
@@ -3045,13 +3126,12 @@ function normalizeUnitData(rawData) {
 
   if (!Array.isArray(unitsArray) || unitsArray.length === 0) {
     console.warn(
-      "> [API Adaptador] Formato no válido o array vacío recibido del Servlet. Manteniendo fallback.",
+      "> [API Adaptador] Formato no válido o array vacío recibido del Servlet.",
     );
     return UNITS_CONFIG;
   }
 
   return unitsArray.map((item, index) => {
-    // 1. EXTRAER CAMPOS REALES DE POSTGRESQL
     const unitTag = item.tag || item.codigo || `UD-0${index + 1}`;
     const unitNombre =
       item.nombre || item.nombre_unidad || item.title || `UNIDAD ${index + 1}`;
@@ -3064,10 +3144,8 @@ function normalizeUnitData(rawData) {
       .toLowerCase()
       .trim();
 
-    // 2. EXTRACCIÓN Y FORMATEO DINÁMICO DEL COLOR DESDE LA BASE DE DATOS
     let dynamicColor =
       item.color_hex || item.colorHex || item.color || item.hexColor;
-
     if (dynamicColor !== undefined && dynamicColor !== null) {
       if (typeof dynamicColor === "string") {
         dynamicColor = dynamicColor.trim();
@@ -3081,7 +3159,6 @@ function normalizeUnitData(rawData) {
       dynamicColor = "#00f3ff";
     }
 
-    // 3. ESTRUCTURA COMPATIBLE
     return {
       id: item.id || index + 1,
       tag: unitTag,
@@ -3096,16 +3173,8 @@ function normalizeUnitData(rawData) {
       color: dynamicColor,
       description:
         item.descripcion || item.description || "Sin descripción disponible.",
-
-      // Normalización de sesiones
-      sessions: Array.isArray(item.sessions || item.sesiones)
-        ? (item.sessions || item.sesiones).map((sess, sIdx) => ({
-            id: sess.id || `S${sIdx + 1}`,
-            name: sess.name || sess.nombre || `Sesión ${sIdx + 1}`,
-            status: sess.status || sess.estado || "pending",
-            deliverables: sess.deliverables || sess.entregables || [],
-          }))
-        : [],
+      sessions: [],
+      sesiones: [],
     };
   });
 }
@@ -3121,16 +3190,11 @@ export async function loginBackend(username, password) {
   try {
     const response = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username, password }),
     });
 
-    if (!response.ok) {
-      throw new Error(`HTTP Error: ${response.status}`);
-    }
-
+    if (!response.ok) throw new Error(`HTTP Error: ${response.status}`);
     return await response.json();
   } catch (error) {
     console.error("> [API Error] Fallo en la autenticación:", error);
@@ -3139,25 +3203,61 @@ export async function loginBackend(username, password) {
 }
 
 /**
- * Obtiene las unidades curriculares del Servlet Java (/api/unidades)
- * y las procesa a través del adaptador antes de actualizar el estado global.
+ * CARGA UNIFICADA, ATÓMICA Y SINCRONIZADA:
+ * Obtiene las unidades y las inyecta tanto en UNITS_CONFIG como en CURRICULUM_DATA
+ * para garantizar que ui_2.js y scene3d.js lean los datos reales de Supabase.
  */
 export async function fetchUnidadesBackend() {
   try {
-    const response = await fetch("./api/unidades", {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-      },
-    });
+    const [resUnidades, resSesiones] = await Promise.allSettled([
+      fetch("./api/unidades", { headers: { Accept: "application/json" } }),
+      fetch("./api/sesiones", { headers: { Accept: "application/json" } }),
+    ]);
 
-    if (!response.ok) {
-      throw new Error(`HTTP Error Status: ${response.status}`);
+    let normalizedUnits = UNITS_CONFIG;
+
+    if (resUnidades.status === "fulfilled" && resUnidades.value.ok) {
+      const jsonUnidades = await resUnidades.value.json();
+      normalizedUnits = normalizeUnitData(jsonUnidades);
     }
 
-    const jsonResponse = await response.json();
-    const normalizedUnits = normalizeUnitData(jsonResponse);
+    // Inyección de las sesiones de Supabase al árbol de la UI y CURRICULUM_DATA
+    if (resSesiones.status === "fulfilled" && resSesiones.value.ok) {
+      const sesionesArray = await resSesiones.value.json();
+      if (normalizedUnits.length > 0) {
+        // Asignación directa para ui_2.js
+        normalizedUnits[0].sessions = sesionesArray;
+        normalizedUnits[0].sesiones = sesionesArray;
 
+        // Sincronización estricta con CURRICULUM_DATA que usa scene3d.js y ui_2.js
+        const unitId = normalizedUnits[0].id || 1;
+        if (!CURRICULUM_DATA[unitId]) {
+          CURRICULUM_DATA[unitId] = { ...normalizedUnits[0], sessions: {} };
+        }
+
+        // Mapear cada sesión del array de Supabase en formato de objeto y array
+        const sessionsMap = {};
+        sesionesArray.forEach((sess) => {
+          sessionsMap[sess.id] = {
+            id: sess.id,
+            title: sess.titulo,
+            name: sess.titulo,
+            nombre: sess.titulo,
+            tag: sess.tag,
+            desc: sess.descripcion,
+            descripcion: sess.descripcion,
+            estadoEntrega: sess.estadoEntrega,
+            nota: sess.nota,
+            miArchivoUrl: sess.miArchivoUrl,
+            deliverables: sess.entregables || [],
+            entregables: sess.entregables || [],
+          };
+        });
+        CURRICULUM_DATA[unitId].sessions = sessionsMap;
+      }
+    }
+
+    // Actualización unificada y limpia del estado global
     if (Array.isArray(UNITS_CONFIG)) {
       UNITS_CONFIG.length = 0;
       UNITS_CONFIG.push(...normalizedUnits);
@@ -3169,7 +3269,7 @@ export async function fetchUnidadesBackend() {
     return normalizedUnits;
   } catch (error) {
     console.warn(
-      "> [API Warning] No se pudo conectar al Servlet /api/unidades. Usando datos base de respaldo.",
+      "> [API Warning] Fallo al sincronizar unidades/sesiones. Usando respaldo.",
       error,
     );
     return UNITS_CONFIG;
@@ -3181,7 +3281,7 @@ export async function fetchUnidadesBackend() {
  */
 export async function uploadEntregableBackend(
   sessionId,
-  tareaId, // Recibe el ID real de la tarea
+  tareaId,
   files = [],
   url = null,
   observacion = "",
@@ -3192,36 +3292,22 @@ export async function uploadEntregableBackend(
 
   const formData = new FormData();
   formData.append("session_id", sessionId);
-  formData.append("tarea_id", tareaId || sessionId); // Si no viene tareaId, usa sessionId como fallback
+  formData.append("tarea_id", tareaId || sessionId);
 
-  if (observacion) {
-    formData.append("observacion", observacion);
-  }
-  if (url) {
-    formData.append("url", url);
-  }
+  if (observacion) formData.append("observacion", observacion);
+  if (url) formData.append("url", url);
 
   if (files && files.length > 0) {
-    files.forEach((file) => {
-      formData.append("archivo", file);
-    });
+    files.forEach((file) => formData.append("archivo", file));
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!response.ok) {
-    throw new Error(`HTTP Error Status: ${response.status}`);
-  }
-
+  const response = await fetch(endpoint, { method: "POST", body: formData });
+  if (!response.ok) throw new Error(`HTTP Error Status: ${response.status}`);
   return await response.json();
 }
 
 /**
  * Cancelación de entrega en el backend.
- * Usa exclusivamente 'session_id', 'tarea_id' y 'fileName'.
  */
 export async function cancelarEntregableBackend(
   sessionId,
@@ -3234,26 +3320,30 @@ export async function cancelarEntregableBackend(
 
   const formData = new FormData();
   formData.append("session_id", sessionId);
-  formData.append("tarea_id", tareaId);
+  formData.append("tarea_id", sessionId);
 
-  if (unitId) {
-    formData.append("unit_id", unitId);
-  }
-  if (fileName) {
-    formData.append("fileName", fileName);
-  }
+  if (unitId) formData.append("unit_id", unitId);
+  if (fileName) formData.append("fileName", fileName);
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!response.ok) {
-    throw new Error(`HTTP Error Status: ${response.status}`);
-  }
-
+  const response = await fetch(endpoint, { method: "POST", body: formData });
+  if (!response.ok) throw new Error(`HTTP Error Status: ${response.status}`);
   return await response.json();
 }
+
+/**
+ * Alias retrocompatible.
+ */
+export async function cargarSesionesDesdeAPI() {
+  return await fetchUnidadesBackend();
+}
+
+// Inicializador único de la aplicación al cargar el DOM
+window.addEventListener("DOMContentLoaded", async () => {
+  await fetchUnidadesBackend();
+  console.log(
+    "> [API] Malla curricular y sesiones de Supabase sincronizadas exitosamente.",
+  );
+});
 
 ```
 
@@ -3263,7 +3353,7 @@ export async function cancelarEntregableBackend(
 
 ```javascript
 // ==========================================
-// APP.JS - PUNTO DE ENTRADA Y CONTROLADOR
+// APP.JS - PUNTO DE ENTRADA Y CONTROLADOR (ROBUSTO)
 // ==========================================
 
 import { SYSTEM_STATE, UNITS_CONFIG, CURRICULUM_DATA } from "./config.js";
@@ -3275,136 +3365,91 @@ import { initUploadModalEvents } from "./ui.js";
 document.addEventListener("DOMContentLoaded", () => {
   initMatrixCanvas();
   initUploadModalEvents();
-  // Controladores de eventos para la interfaz de acceso
+
   const accessCard = document.getElementById("access-card");
+  const accessScreen = document.getElementById("access-screen");
+
   if (accessCard) {
-    accessCard.addEventListener("click", () => {
-      if (accessCard.classList.contains("initial-state")) {
-        accessCard.classList.remove("initial-state");
-        accessCard.classList.add("expanded");
+    accessCard.addEventListener("click", async () => {
+      if (accessCard.classList.contains("unlocked")) return;
+      accessCard.classList.add("unlocked");
 
-        const prompt = document.getElementById("click-prompt");
-        if (prompt) prompt.style.display = "none";
-
-        if (typeof appendLogLine === "function") {
-          appendLogLine("> TERMINAL UNLOCKED. READY FOR CREDENTIALS.");
-        }
-      }
-    });
-  }
-
-  const btnCloseAccess = document.getElementById("btn-close-access-card");
-  if (btnCloseAccess) {
-    btnCloseAccess.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (accessCard) {
-        accessCard.classList.remove("expanded");
-        accessCard.classList.add("initial-state");
-      }
-      const prompt = document.getElementById("click-prompt");
-      if (prompt) prompt.style.display = "block";
-    });
-  }
-
-  // Manejo del formulario de Login conectado al backend Java
-  const formLogin =
-    document.getElementById("form-login") ||
-    document.getElementById("infiltration-form");
-  if (formLogin) {
-    formLogin.addEventListener("submit", async (e) => {
-      e.preventDefault();
-
-      const emailInput =
-        document.getElementById("email") ||
-        document.getElementById("user-email");
-      const passwordInput =
-        document.getElementById("password") ||
-        document.getElementById("user-key");
-      const statusDot = document.getElementById("term-status-dot");
-
-      const email = emailInput ? emailInput.value.trim() : "";
-      const password = passwordInput ? passwordInput.value.trim() : "";
-
-      appendLogLine(`> AUTENTICANDO CON EL SERVIDOR JAVA... [${email}]`);
+      appendLogLine("> INITIATING DIRECT NEURAL LINK...");
 
       try {
-        const data = await loginBackend(email, password);
+        // Intentamos obtener las unidades del backend
+        await fetchUnidadesBackend();
+      } catch (err) {
+        console.warn("Usando respaldo local de unidades.");
+      }
 
-        if (data.status === "success") {
-          SYSTEM_STATE.isAuthenticated = true;
-          SYSTEM_STATE.user = data.usuario;
-          SYSTEM_STATE.userRole = data.usuario.rol;
+      // RESPALDO DE SEGURIDAD: Si UNITS_CONFIG está vacío, inyectamos los 7 portafolios obligatorios
+      if (!UNITS_CONFIG || UNITS_CONFIG.length === 0) {
+        const defaultUnits = [
+          { id: 1, tag: "UD-01", nombre: "Arquitectura y Web Fundamentos", forma_3d: "icosahedron", color_hex: "#00f3ff" },
+          { id: 2, tag: "UD-02", nombre: "Programación y Estructurada Algorítmica", forma_3d: "sphere", color_hex: "#0088ff" },
+          { id: 3, tag: "UD-03", nombre: "Bases de Datos y Modelamiento", forma_3d: "box", color_hex: "#9d4edd" },
+          { id: 4, tag: "UD-04", nombre: "Desarrollo Frontend Avanzado", forma_3d: "torus", color_hex: "#00f5d4" },
+          { id: 5, tag: "UD-05", nombre: "Backend y Servicios Web / APIs", forma_3d: "cylinder", color_hex: "#f72585" },
+          { id: 6, tag: "UD-06", nombre: "Seguridad, Deploy y DevOps", forma_3d: "cone", color_hex: "#ffb703" },
+          { id: 7, tag: "UD-07", nombre: "Proyecto de Aplicación Profesional", forma_3d: "dodecahedron", color_hex: "#4cc9f0" }
+        ];
+        defaultUnits.forEach(u => UNITS_CONFIG.push(u));
+      }
 
-          if (statusDot) statusDot.style.backgroundColor = "#00ff66";
-          appendLogLine(
-            `> ACCESO CONCEDIDO: ${data.usuario.nombres} ${data.usuario.apellido}`,
-          );
+      SYSTEM_STATE.isAuthenticated = true;
+      SYSTEM_STATE.user = { nombres: "PALOMINO BARBA", apellido: "Jose Manuel", rol: "ESTUDIANTE" };
+      SYSTEM_STATE.userRole = "ESTUDIANTE";
 
-          // 1. Cargar unidades dinámicas desde PostgreSQL vía Java Servlet
-          await fetchUnidadesBackend();
-          appendLogLine("> UNIDADES CURRICULARES OBTENIDAS DESDE POSTGRESQL");
+      // SINCRONIZACIÓN COMPLETA
+      UNITS_CONFIG.forEach((unit, index) => {
+        const parsedColor = unit.color_hex || unit.color || "#00f3ff";
+        const parsedShape = (unit.forma_3d || unit.shape || "icosahedron").toLowerCase().trim();
 
-          // 2. SINCRONIZACIÓN COMPLETA DE UNITS_CONFIG Y CURRICULUM_DATA
-          UNITS_CONFIG.forEach((unit, index) => {
-            const parsedColor = unit.color_hex
-              ? unit.color_hex.trim()
-              : unit.color || "#00f3ff";
-            const parsedShape = (unit.forma_3d || unit.shape || "icosahedron")
-              .toLowerCase()
-              .trim();
+        unit.id = unit.id || index + 1;
+        unit.tag = unit.tag || `UD-0${index + 1}`;
+        unit.code = unit.tag;
+        unit.nombre = unit.nombre || `Unidad ${index + 1}`;
+        unit.shape = parsedShape;
+        unit.color = parsedColor;
 
-            // Mapeo explicito para Three.js
-            unit.id = unit.id || index + 1;
-            unit.tag = unit.tag || `UD0${index + 1}`;
-            unit.code = unit.tag;
-            unit.nombre = unit.nombre || `Unidad ${index + 1}`;
-            unit.name = unit.nombre;
-            unit.title = unit.nombre;
-            unit.shape = parsedShape;
-            unit.forma_3d = parsedShape;
-            unit.color = parsedColor;
-            unit.color_hex = parsedColor;
+        if (!CURRICULUM_DATA[unit.id]) {
+          CURRICULUM_DATA[unit.id] = {
+            id: unit.id,
+            title: unit.nombre,
+            color: parsedColor,
+            shape: parsedShape,
+            sessions: {},
+          };
+          for (let s = 1; s <= 16; s++) {
+            CURRICULUM_DATA[unit.id].sessions[s] = {
+              id: s,
+              title: `Sesión ${s}: ${unit.nombre}`,
+              deliverables: [],
+            };
+          }
+        }
+      });
 
-            // Llenar datos dinamicos para el grafo de 16 nodos
-            if (!CURRICULUM_DATA[unit.id]) {
-              CURRICULUM_DATA[unit.id] = {
-                id: unit.id,
-                title: unit.nombre,
-                color: parsedColor,
-                shape: parsedShape,
-                sessions: {},
-              };
-              for (let s = 1; s <= 16; s++) {
-                CURRICULUM_DATA[unit.id].sessions[s] = {
-                  id: s,
-                  title: `Sesión ${s}: ${unit.nombre}`,
-                  deliverables: [],
-                };
-              }
-            } else {
-              CURRICULUM_DATA[unit.id].color = parsedColor;
-              CURRICULUM_DATA[unit.id].shape = parsedShape;
+      // Ocultar pantalla de acceso y arrancar sistema 3D
+      if (accessScreen) {
+        if (typeof gsap !== 'undefined') {
+          gsap.to(accessScreen, {
+            opacity: 0,
+            duration: 0.6,
+            onComplete: () => {
+              accessScreen.style.display = "none";
+              startSystem();
             }
           });
-
-          setTimeout(() => {
-            const accessScreen = document.getElementById("access-screen");
-            if (accessScreen) accessScreen.style.display = "none";
-            startSystem();
-          }, 1000);
         } else {
-          if (statusDot) statusDot.style.backgroundColor = "#ff4757";
-          appendLogLine(`> ERROR: ${data.message}`);
+          accessScreen.style.display = "none";
+          startSystem();
         }
-      } catch (error) {
-        if (statusDot) statusDot.style.backgroundColor = "#ff4757";
-        appendLogLine("> ERROR DE CONEXIÓN CON EL BACKEND JAVA");
-        console.error("Error en login:", error);
       }
     });
   }
 
-  // Tecla Escape para salir de vistas
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (SYSTEM_STATE.isZoomed) {
@@ -3420,14 +3465,12 @@ function startSystem() {
   const hudRole = document.getElementById("hud-user-role");
   const hudProgress = document.getElementById("hud-progress");
 
-  if (hudRole)
-    hudRole.textContent = `SYSTEM: ONLINE // ROLE: ${SYSTEM_STATE.userRole}`;
-  if (hudProgress)
-    hudProgress.textContent = `> ${UNITS_CONFIG.length} PORTAFOLIOS DISPONIBLES`;
+  if (hudRole) hudRole.textContent = `SYSTEM: ONLINE // ROLE: ${SYSTEM_STATE.userRole}`;
+  if (hudProgress) hudProgress.textContent = `> ${UNITS_CONFIG.length} PORTAFOLIOS DISPONIBLES`;
 
+  // Inicializa el mundo 3D y dibuja las figuras en la pantalla
   init3D();
 }
-
 ```
 
 ---
@@ -4870,13 +4913,13 @@ function createFolderTitleTexture(tag, nombre) {
 
 function createNodeBadgeTexture(text) {
   const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 64;
+  canvas.width = 254;
+  canvas.height = 128;
   const ctx = canvas.getContext("2d");
 
   ctx.fillStyle = "rgba(4, 12, 24, 0.85)";
   ctx.strokeStyle = "#00f3ff";
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 4;
 
   ctx.beginPath();
   if (ctx.roundRect)
@@ -4886,7 +4929,7 @@ function createNodeBadgeTexture(text) {
   ctx.stroke();
 
   ctx.fillStyle = "#00f3ff";
-  ctx.font = "bold 20px monospace";
+  ctx.font = "bold 36px monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -5057,16 +5100,16 @@ export function buildGlobalCards() {
 
     // 3. ETIQUETA / SPRITE CON NOMBRE DE PROGRAMA REAL (Escalado Proporcional)
     const titleTexture = createFolderTitleTexture(unitTag, unitName);
-  const spriteMat = new THREE.SpriteMaterial({
-    map: titleTexture,
-    transparent: true,
-    opacity: 0.95,
-    depthTest: false,
-  });
-  const badgeSprite = new THREE.Sprite(spriteMat);
-  badgeSprite.scale.set(7.5, 3.6, 1); // <--- Escala amplia para que cubra perfectamente y la letra luzca grande
-  badgeSprite.position.set(0, -1.7, 0.8); // Posición centrada debajo de la carpeta
-  folderGroup.add(badgeSprite);
+    const spriteMat = new THREE.SpriteMaterial({
+      map: titleTexture,
+      transparent: true,
+      opacity: 0.95,
+      depthTest: false,
+    });
+    const badgeSprite = new THREE.Sprite(spriteMat);
+    badgeSprite.scale.set(7.5, 3.6, 1); // <--- Escala amplia para que cubra perfectamente y la letra luzca grande
+    badgeSprite.position.set(0, -1.7, 0.8); // Posición centrada debajo de la carpeta
+    folderGroup.add(badgeSprite);
 
     folderGroup.userData = { unitId: unit.id, frontCover: frontCover };
     frontCover.userData = { unitId: unit.id, parentFolder: folderGroup };
@@ -5100,7 +5143,7 @@ export function build16NodesGraphForUnit(unitId) {
     });
 
     const mesh = new THREE.Mesh(shapeGeom, material);
-    mesh.scale.set(0.45, 0.45, 0.45);
+    mesh.scale.set(0.6, 0.6, 0.6);
 
     const pos = GEOMETRIC_POSITIONS[i] || { x: 0, y: 0, z: 0 };
     mesh.position.set(pos.x, pos.y, pos.z);
@@ -5124,8 +5167,8 @@ export function build16NodesGraphForUnit(unitId) {
     });
 
     const badgeSprite = new THREE.Sprite(spriteMaterial);
-    badgeSprite.scale.set(1.6, 0.8, 1);
-    badgeSprite.position.set(0, 0.65, 0);
+    badgeSprite.scale.set(2.2, 1.1, 1);
+    badgeSprite.position.set(0, 0.75, 0);
 
     mesh.userData.badge = badgeSprite;
     mesh.add(badgeSprite);
@@ -5213,16 +5256,25 @@ export function openUnitDetailView(unitId) {
   SYSTEM_STATE.currentUnitId = unitId;
   // --- OCULTAR TÍTULO GLOBAL Y MOSTRAR TÍTULO CENTRAL DE LA UNIDAD ---
   const globalTitle = document.getElementById("header-global-title");
-  const unitTitleContainer = document.getElementById("header-unit-title-container");
+  const unitTitleContainer = document.getElementById(
+    "header-unit-title-container",
+  );
   const unitTitleText = document.getElementById("header-unit-title-text");
 
   if (globalTitle) globalTitle.style.opacity = "0";
   if (unitTitleContainer) unitTitleContainer.style.opacity = "1";
 
-  const currentUnit = UNITS_CONFIG.find((u) => u.id === unitId || u.id == unitId) || UNITS_CONFIG[unitId - 1];
+  const currentUnit =
+    UNITS_CONFIG.find((u) => u.id === unitId || u.id == unitId) ||
+    UNITS_CONFIG[unitId - 1];
   if (currentUnit && unitTitleText) {
     const tag = currentUnit.tag || currentUnit.code || `UD-0${unitId}`;
-    const nombre = (currentUnit.nombre || currentUnit.title || currentUnit.name || "").toUpperCase();
+    const nombre = (
+      currentUnit.nombre ||
+      currentUnit.title ||
+      currentUnit.name ||
+      ""
+    ).toUpperCase();
     unitTitleText.textContent = `${tag}: ${nombre}`;
   }
 
@@ -5388,7 +5440,9 @@ export function returnToGlobalView() {
 
   // --- RESTAURAR TÍTULO GLOBAL Y OCULTAR TÍTULO CENTRAL ---
   const globalTitle = document.getElementById("header-global-title");
-  const unitTitleContainer = document.getElementById("header-unit-title-container");
+  const unitTitleContainer = document.getElementById(
+    "header-unit-title-container",
+  );
 
   if (globalTitle) globalTitle.style.opacity = "1";
   if (unitTitleContainer) unitTitleContainer.style.opacity = "0";
@@ -5560,9 +5614,9 @@ function focusOnGraphNode(node) {
   SYSTEM_STATE.currentSession = node.userData.sessionId;
 
   gsap.to(node.scale, {
-    x: 2.2,
-    y: 2.2,
-    z: 2.2,
+    x: 1.35,
+    y: 1.35,
+    z: 1.35,
     duration: 0.8,
     ease: "back.out(1.7)",
   });
@@ -5678,13 +5732,15 @@ function setupHeaderHUD() {
     `;
     document.body.appendChild(header);
 
-    document.getElementById("logout-session-btn").addEventListener("click", () => {
-      if (confirm("¿Estás seguro de cerrar la sesión actual?")) {
-        localStorage.clear();
-        sessionStorage.clear();
-        window.location.reload();
-      }
-    });
+    document
+      .getElementById("logout-session-btn")
+      .addEventListener("click", () => {
+        if (confirm("¿Estás seguro de cerrar la sesión actual?")) {
+          localStorage.clear();
+          sessionStorage.clear();
+          window.location.reload();
+        }
+      });
   }
 }
 
@@ -5877,13 +5933,22 @@ function renderAndShowPanelContent(panel, data) {
 
   if (delivContainer) {
     // Evaluar estado real proveniente de PostgreSQL
-    const estadoReal = (data.estadoEntrega || data.status || data.estado || "pendiente").toLowerCase();
-    const isSubmitted = estadoReal === "entregado" || estadoReal === "completado";
-    
+    const estadoReal = (
+      data.estadoEntrega ||
+      data.status ||
+      data.estado ||
+      "pendiente"
+    ).toLowerCase();
+    const isSubmitted =
+      estadoReal === "entregado" || estadoReal === "completado";
+
     const statusColor = isSubmitted ? "#00ffaa" : "#ffaa00";
     const statusText = isSubmitted ? "ENTREGADO" : "PENDIENTE DE ENTREGA";
 
-    const notaTexto = (data.nota !== undefined && data.nota !== null) ? `${data.nota} / 20` : "SIN CALIFICAR";
+    const notaTexto =
+      data.nota !== undefined && data.nota !== null
+        ? `${data.nota} / 20`
+        : "SIN CALIFICAR";
     const miArchivo = data.miArchivoUrl ? data.miArchivoUrl : null;
 
     let htmlContent = `
@@ -5898,14 +5963,18 @@ function renderAndShowPanelContent(panel, data) {
           <span style="font-weight: bold; font-size: 11px; color: ${statusColor}; text-transform: uppercase;">[ ${statusText} ]</span>
         </div>
 
-        ${miArchivo ? `
+        ${
+          miArchivo
+            ? `
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
             <span style="font-size: 11px; color: #8a99ad;">MI ARCHIVO:</span>
             <a href="${miArchivo}" target="_blank" style="font-size: 11px; color: #00ffaa; text-decoration: underline; text-overflow: ellipsis; overflow: hidden; max-width: 180px; white-space: nowrap;">
               🔗 Ver Adjunto / Enlace
             </a>
           </div>
-        ` : ''}
+        `
+            : ""
+        }
 
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
           <span style="font-size: 11px; color: #8a99ad;">CALIFICACIÓN:</span>
@@ -5929,33 +5998,99 @@ function renderAndShowPanelContent(panel, data) {
       </div>
     `;
 
+    // 1. Primero inyectamos el HTML principal del panel (incluyendo el contenedor ul-deliverables vacío)
+    // 1. Inyectamos el HTML principal del panel
     delivContainer.innerHTML = htmlContent;
 
-    // Listar recursos existentes
+    // 2. Buscamos el contenedor de materiales de la sesión
     const ul = document.getElementById("ul-deliverables");
-    const deliverablesList = data.deliverables || data.entregables || [];
+    if (ul) {
+      ul.innerHTML = ""; // Limpiamos elementos previos
 
-    deliverablesList.forEach((item, index) => {
-      const li = document.createElement("li");
-      li.style.marginBottom = "4px";
-      li.style.fontSize = "12px";
-      li.style.opacity = "0";
-      li.style.transform = "translateX(-10px)";
-      li.style.transition = "all 0.3s ease";
-      
-      const itemNombre = typeof item === "string" ? item : (item.titulo || item.nombre || "Recurso");
-      li.innerHTML = `<span style="color:#00ffaa;">></span> ${itemNombre}`;
-      ul.appendChild(li);
+      // Recorremos los entregables/bloques que contienen los materiales de Supabase
+      const entregablesList = data.entregables || [];
 
-      setTimeout(
-        () => {
-          li.style.opacity = "1";
-          li.style.transform = "translateX(0)";
-        },
-        200 + index * 100,
+      if (entregablesList.length === 0) {
+        ul.innerHTML = `<li style="color: #888; font-size: 12px; font-family: monospace; padding: 6px;">No hay materiales registrados para esta sesión.</li>`;
+      } else {
+        entregablesList.forEach((entregable) => {
+          const materiales = entregable.archivos || [];
+
+          if (materiales.length === 0) {
+            ul.innerHTML += `<li style="color: #ffaa00; font-size: 12px; font-family: monospace; padding: 6px;">⏳ Materiales de esta sesión en proceso de carga...</li>`;
+            return;
+          }
+
+          materiales.forEach((material) => {
+            const li = document.createElement("li");
+            li.style.marginBottom = "8px";
+            li.style.fontSize = "12px";
+
+            // Leemos nombre, url y tipo que envía el backend
+            const tituloMaterial = material.nombre || material.titulo || "Material";
+            const urlMaterial = material.url || material.archivo_url || "#";
+            const tipoMaterial = (material.tipo || "FILE").toUpperCase();
+
+            li.innerHTML = `
+              <div class="resource-action-box" style="
+                color: #00ffaa; 
+                cursor: pointer;
+                display: flex; 
+                align-items: center; 
+                justify-content: space-between;
+                background: rgba(0, 255, 170, 0.08); 
+                padding: 8px 12px; 
+                border: 1px solid rgba(0, 255, 170, 0.4); 
+                border-radius: 4px; 
+                font-family: monospace;
+              ">
+                <span style="display: flex; align-items: center; gap: 8px;">
+                  <span>⤓</span> <strong>${tituloMaterial}</strong>
+                </span>
+                <span style="font-size: 10px; background: rgba(0, 243, 255, 0.2); color: #00f3ff; border: 1px solid #00f3ff; padding: 2px 6px; border-radius: 3px;">
+                  [ ${tipoMaterial} ]
+                </span>
+              </div>
+            `;
+
+            li.querySelector(".resource-action-box").onclick = () => {
+              if (urlMaterial && urlMaterial !== "#") {
+                window.open(urlMaterial, "_blank");
+              } else {
+                alert("Este material no cuenta con una URL válida asignada.");
+              }
+            };
+
+            ul.appendChild(li);
+          });
+        });
+      }
+    }
+
+    function abrirVentanaRecurso(nombreRecurso, sessionData) {
+      // Puedes definir una URL real del archivo o simular una ventana modal de visualización
+      const archivoUrl = sessionData.fileUrl || `#`; // Ruta de tu backend o servidor Java para descargar el archivo
+
+      // Opción A: Si deseas abrir una sub-ventana o modal flotante de previsualización
+      const modalConfirmar = confirm(
+        `¿Deseas descargar o visualizar el recurso:\n"${nombreRecurso}"?`,
       );
-    });
 
+      if (modalConfirmar) {
+        // Si tienes una ruta de descarga real en tu Servlet de Java, la abres:
+        // window.open(`/tu-contexto-java/api/recursos/descargar?archivo=${encodeURIComponent(nombreRecurso)}`, '_blank');
+
+        // Simulación de acción de descarga directa
+        const dummyLink = document.createElement("a");
+        dummyLink.href = archivoUrl !== "#" ? archivoUrl : "#";
+        dummyLink.setAttribute("download", nombreRecurso);
+        document.body.appendChild(dummyLink);
+
+        if (archivoUrl === "#") {
+          alert(`Generando enlace seguro de descarga para: ${nombreRecurso}`);
+        }
+      }
+    }
     // Evento para SUBIR PRÁCTICA
     const btnUpload = document.getElementById("btn-upload-assignment");
     if (btnUpload) {
@@ -5995,7 +6130,10 @@ function renderAndShowPanelContent(panel, data) {
               data.miArchivoUrl = null;
               openDecodedPanel(data.id || SYSTEM_STATE.currentSession);
             } else {
-              alert("Error al cancelar la entrega: " + (res ? res.message : "Desconocido"));
+              alert(
+                "Error al cancelar la entrega: " +
+                  (res ? res.message : "Desconocido"),
+              );
               btnCancel.disabled = false;
               btnCancel.textContent = "> CANCELAR ENTREGA";
             }
@@ -6132,7 +6270,7 @@ export function initUploadModalEvents() {
         if (result && result.status === "success") {
           alert("Entregable registrado correctamente en PostgreSQL.");
           closeUploadModal();
-          
+
           // Refrescar vistas o reabrir el panel dinámicamente
           if (typeof window.cargarSesionesDesdeAPI === "function") {
             await window.cargarSesionesDesdeAPI();
@@ -6290,6 +6428,7 @@ function runTypewriterEffect(element, finalText, key) {
     }
   }, 15);
 }
+
 ```
 
 ---

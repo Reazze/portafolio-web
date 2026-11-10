@@ -26,6 +26,7 @@ export function initMatrixCanvas() {
   const canvas = document.getElementById("matrix-canvas");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
+  if (!ctx) return;
 
   canvas.width = window.innerWidth;
   canvas.height = window.innerHeight;
@@ -57,7 +58,15 @@ export function initMatrixCanvas() {
   }
 
   if (matrixInterval) clearInterval(matrixInterval);
-  matrixInterval = setInterval(draw, 33);
+  draw();
+  matrixInterval = setInterval(draw, 50);
+}
+
+export function stopMatrixCanvas() {
+  if (matrixInterval) {
+    clearInterval(matrixInterval);
+    matrixInterval = null;
+  }
 }
 
 export function initUIEventListeners() {
@@ -201,7 +210,9 @@ function renderAndShowPanelContent(panel, data) {
     let htmlContent = `
       <div style="border-top: 1px dashed rgba(0, 243, 255, 0.3); padding-top: 10px; margin-top: 10px;">
         <strong style="color:#00f3ff; display:block; margin-bottom:6px;">[ RECURSOS DE LA SESIÓN ]:</strong>
-        <ul style="list-style: none; padding-left: 0; margin-top: 4px;" id="ul-deliverables"></ul>
+        <div style="max-height: 120px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #00f3ff rgba(4, 16, 36, 0.5);">
+          <ul style="list-style: none; padding-left: 0; margin: 0;" id="ul-deliverables"></ul>
+        </div>
       </div>
 
       <div style="background: rgba(4, 20, 40, 0.6); border: 1px solid rgba(0, 243, 255, 0.2); padding: 10px; border-radius: 4px; margin-top: 12px;">
@@ -235,24 +246,57 @@ function renderAndShowPanelContent(panel, data) {
                   > CANCELAR ENTREGA
                 </button>`
               : `<button id="btn-upload-assignment" style="flex: 1; background: rgba(0, 243, 255, 0.1); border: 1px solid #00f3ff; color: #00f3ff; padding: 6px; font-family: monospace; font-size: 10px; cursor: pointer; border-radius: 2px;">
-                  > SUBIR PRÁCTICA
+                  > SUBIR / VINCULAR ENLACE
                 </button>`
           }
-          <button id="btn-view-feedback" style="flex: 1; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; padding: 6px; font-family: monospace; font-size: 10px; cursor: pointer; border-radius: 2px;">
+          <button id="btn-feedback" style="flex: 1; background: rgba(157, 78, 221, 0.1); border: 1px solid #9d4edd; color: #9d4edd; padding: 6px; font-family: monospace; font-size: 10px; cursor: pointer; border-radius: 2px;">
             > FEEDBACK
           </button>
         </div>
       </div>
     `;
 
-    // 1. Primero inyectamos el HTML principal del panel (incluyendo el contenedor ul-deliverables vacío)
-    // 1. Inyectamos el HTML principal del panel
     delivContainer.innerHTML = htmlContent;
+
+    // EVENTO DINÁMICO PARA EL BOTÓN DE SUBIR/VINCULAR (OneDrive / URL)
+    const btnUpload = document.getElementById("btn-upload-assignment");
+    if (btnUpload) {
+      btnUpload.onclick = () => {
+        // Abrimos el modal de carga que ya tienes diseñado
+        if (typeof openUploadModal === "function") {
+          openUploadModal(data.id, SYSTEM_STATE.currentUnitId);
+        } else {
+          // Respaldo por si el modal se gestiona mediante prompt o interfaz directa
+          const urlOneDrive = prompt(
+            "Ingresa el enlace compartido de tu archivo en OneDrive (o URL de entrega):",
+          );
+          if (urlOneDrive && urlOneDrive.trim() !== "") {
+            // Guardamos la URL en los datos locales y actualizamos el estado visual de inmediato
+            data.miArchivoUrl = urlOneDrive.trim();
+            data.estadoEntrega = "entregado";
+
+            // Refrescamos el panel para mostrar el nuevo estado [ ENTREGADO ] y el enlace
+            renderAndShowPanelContent(panel, data);
+            alert("¡Entrega vinculada correctamente desde OneDrive!");
+          }
+        }
+      };
+    }
 
     // 2. Buscamos el contenedor de materiales de la sesión
     const ul = document.getElementById("ul-deliverables");
     if (ul) {
       ul.innerHTML = ""; // Limpiamos elementos previos
+
+      // APLICAMOS ESTILOS DE CONTENEDOR CON SCROLL AL PADRE O AL UL DIRECTAMENTE
+      const parentContainer = ul.parentElement;
+      if (parentContainer) {
+        parentContainer.style.maxHeight = "130px";
+        parentContainer.style.overflowY = "auto";
+        parentContainer.style.paddingRight = "4px";
+        parentContainer.style.scrollbarWidth = "thin";
+        parentContainer.style.scrollbarColor = "#00ffaa rgba(4, 20, 40, 0.5)";
+      }
 
       // Recorremos los entregables/bloques que contienen los materiales de Supabase
       const entregablesList = data.entregables || [];
@@ -261,52 +305,46 @@ function renderAndShowPanelContent(panel, data) {
         ul.innerHTML = `<li style="color: #888; font-size: 12px; font-family: monospace; padding: 6px;">No hay materiales registrados para esta sesión.</li>`;
       } else {
         entregablesList.forEach((entregable) => {
-          // Extraemos los archivos que vienen de la tabla materiales_sesion
           const materiales = entregable.archivos || [];
 
           if (materiales.length === 0) {
-            const liVacio = document.createElement("li");
-            liVacio.style.cssText =
-              "color: #888; font-size: 12px; font-family: monospace; padding: 6px;";
-            liVacio.textContent = "Sin materiales adjuntos.";
-            ul.appendChild(liVacio);
+            ul.innerHTML += `<li style="color: #ffaa00; font-size: 12px; font-family: monospace; padding: 6px;">⏳ Materiales de esta sesión en proceso de carga...</li>`;
             return;
           }
 
-          materiales.forEach((material, index) => {
+          materiales.forEach((material) => {
             const li = document.createElement("li");
-            li.style.marginBottom = "8px";
+            li.style.marginBottom = "6px";
             li.style.fontSize = "12px";
 
-            // Mapeo exacto de los atributos de materiales_sesion: titulo (nombre), archivo_url (url), tipo
+            // Leemos nombre, url y tipo que envía el backend
             const tituloMaterial =
-              material.nombre || material.titulo || "Material de Sesión";
+              material.nombre || material.titulo || "Material";
             const urlMaterial = material.url || material.archivo_url || "#";
             const tipoMaterial = (material.tipo || "FILE").toUpperCase();
 
             li.innerHTML = `
-              <div class="resource-action-box" style="
-                color: #00ffaa; 
-                cursor: pointer;
-                display: flex; 
-                align-items: center; 
-                justify-content: space-between;
-                background: rgba(0, 255, 170, 0.08); 
-                padding: 8px 12px; 
-                border: 1px solid rgba(0, 255, 170, 0.4); 
-                border-radius: 4px; 
-                font-family: monospace;
-              ">
-                <span style="display: flex; align-items: center; gap: 8px;">
-                  <span>⤓</span> <strong>${tituloMaterial}</strong>
-                </span>
-                <span style="font-size: 10px; background: rgba(0, 243, 255, 0.2); color: #00f3ff; border: 1px solid #00f3ff; padding: 2px 6px; border-radius: 3px;">
-                  [ ${tipoMaterial} ]
-                </span>
-              </div>
-            `;
+            <div class="resource-action-box" style="
+              color: #00ffaa; 
+              cursor: pointer;
+              display: flex; 
+              align-items: center; 
+              justify-content: space-between;
+              background: rgba(0, 255, 170, 0.08); 
+              padding: 6px 10px; 
+              border: 1px solid rgba(0, 255, 170, 0.4); 
+              border-radius: 4px; 
+              font-family: monospace;
+            ">
+              <span style="display: flex; align-items: center; gap: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                <span>⤓</span> <strong style="overflow: hidden; text-overflow: ellipsis;">${tituloMaterial}</strong>
+              </span>
+              <span style="font-size: 10px; background: rgba(0, 243, 255, 0.2); color: #00f3ff; border: 1px solid #00f3ff; padding: 2px 6px; border-radius: 3px; white-space: nowrap;">
+                [ ver ]
+              </span>
+            </div>
+          `;
 
-            // Evento para abrir el enlace directo del material en Supabase / OneDrive
             li.querySelector(".resource-action-box").onclick = () => {
               if (urlMaterial && urlMaterial !== "#") {
                 window.open(urlMaterial, "_blank");
@@ -346,7 +384,6 @@ function renderAndShowPanelContent(panel, data) {
       }
     }
     // Evento para SUBIR PRÁCTICA
-    const btnUpload = document.getElementById("btn-upload-assignment");
     if (btnUpload) {
       btnUpload.addEventListener("click", () => {
         appendLogLine(
