@@ -7,14 +7,19 @@ import java.sql.SQLException;
 
 public class DBConnection {
 
-    // Carga el archivo .env de forma local
-    private static final Dotenv dotenv = Dotenv.configure().load();
-
-    private static final String URL = dotenv.get("DB_URL");
-    private static final String USER = dotenv.get("DB_USER");
-    private static final String PASSWORD = dotenv.get("DB_PASSWORD");
+    private static final String URL;
+    private static final String USER;
+    private static final String PASSWORD;
 
     static {
+        Dotenv dotenv = Dotenv.configure()
+                .ignoreIfMissing()
+                .load();
+
+        URL = resolveConfig("DB_URL", dotenv);
+        USER = resolveConfig("DB_USER", dotenv);
+        PASSWORD = resolveConfig("DB_PASSWORD", dotenv);
+
         try {
             Class.forName("org.postgresql.Driver");
             System.out.println("Driver de PostgreSQL cargado correctamente.");
@@ -23,10 +28,21 @@ public class DBConnection {
         }
     }
 
+    private static String resolveConfig(String key, Dotenv dotenv) {
+        String envValue = System.getenv(key);
+        if (envValue != null && !envValue.isBlank()) {
+            return envValue.trim();
+        }
+        String dotEnvValue = dotenv.get(key);
+        return (dotEnvValue != null) ? dotEnvValue.trim() : null;
+    }
 
     public static Connection getConnection() throws SQLException {
+        if (URL == null || URL.isBlank() || USER == null || USER.isBlank() || PASSWORD == null) {
+            throw new SQLException("Faltan variables de configuración de base de datos (DB_URL, DB_USER, DB_PASSWORD).");
+        }
         try {
-            System.out.println("Intentando conectar a Supabase localmente...");
+            System.out.println("Intentando conectar a Supabase...");
             Connection conn = DriverManager.getConnection(URL, USER, PASSWORD);
             System.out.println("¡CONEXIÓN EXITOSA A SUPABASE!");
             return conn;
