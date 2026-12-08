@@ -209,7 +209,7 @@ function renderAndShowPanelContent(panel, data) {
 
     let htmlContent = `
       <div style="border-top: 1px dashed rgba(0, 243, 255, 0.3); padding-top: 10px; margin-top: 10px;">
-        <strong style="color:#00f3ff; display:block; margin-bottom:6px;">[ RECURSOS DE LA SESIÓN ]:</strong>
+        <strong style="color:#00f3ff; display:block; margin-bottom:6px;">[ TAREAS DE LA SESIÓN ]:</strong>
         <div style="max-height: 120px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #00f3ff rgba(4, 16, 36, 0.5);">
           <ul style="list-style: none; padding-left: 0; margin: 0;" id="ul-deliverables"></ul>
         </div>

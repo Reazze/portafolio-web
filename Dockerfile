@@ -15,11 +15,13 @@ RUN mvn clean package -DskipTests
 FROM tomcat:10.1-jdk21
 WORKDIR /usr/local/tomcat
 
-# Eliminar las aplicaciones por defecto de Tomcat para limpiar el entorno (Opcional)
+# Eliminar las aplicaciones por defecto de Tomcat para limpiar el entorno
 RUN rm -rf webapps/*
 
+# Evitar el warning de "Invalid shutdown command [HEAD / HTTP/1.1]" deshabilitando el puerto 8005
+RUN sed -i 's/port="8005"/port="-1"/' conf/server.xml
+
 # Copiar el archivo .war generado en la etapa anterior hacia la carpeta webapps de Tomcat.
-# Al renombrarlo a ROOT.war, tu aplicación responderá directamente en la raíz ( http://localhost:8080/ )
 COPY --from=build /app/target/portafolio-web.war webapps/ROOT.war
 
 # Tomcat escucha en el puerto 8080 por defecto
